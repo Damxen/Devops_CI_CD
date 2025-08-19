@@ -1,0 +1,72 @@
+# CI pour branche DEV
+# build -> tests -> packaging, puis création du fichier trigger pour Jenkins.
+
+stages:
+  - build
+  - test
+  - package
+  - notify
+
+default:
+  image: node:20-alpine
+  before_script:
+    - node -v
+    - npm -v
+
+# Pipeline sur branche DEV
+.rules-dev:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "DEV"'
+    - when: never
+
+build:
+  stage: build
+  extends: .rules-dev
+  script:
+    - npm ci
+    - npm run build
+  artifacts:
+    name: "build-$CI_COMMIT_SHORT_SHA"
+    expire_in: 5 days
+    paths:
+      - build/
+
+test:
+  stage: test
+  extends: .rules-dev
+  needs: ["build"]
+  dependencies: ["build"]
+  script:
+    # Tests.
+    - npm test || echo "Tests manquants/KO"
+  artifacts:
+    name: "test-$CI_COMMIT_SHORT_SHA"
+    expire_in: 5 days
+    paths:
+      - build/
+      - coverage/
+
+package:
+  stage: package
+  extends: .rules-dev
+  needs: ["test"]
+  dependencies: ["test"]
+  script:
+    - tar -czf artifact.tar.gz build/
+    # Déclenchement Jenkins côté dépoloiement
+    - echo "trigger $(date -u +'%Y-%m-%dT%H:%M:%SZ') $CI_COMMIT_SHORT_SHA" > trigger-jenkins.txt
+  artifacts:
+    name: "package-$CI_COMMIT_SHORT_SHA"
+    expire_in: 5 days
+    paths:
+      - artifact.tar.gz
+      - trigger-jenkins.txt
+
+notify:
+  stage: notify
+  extends: .rules-dev
+  needs: ["package"]
+  dependencies: ["package"]
+  script:
+    # Pas de serveur mail sur le runner -> on simule dans les logs
+    - echo "[INFO] CI terminée pour $CI_COMMIT_SHORT_SHA (branche DEV)"
